@@ -28,11 +28,17 @@ function getDraft(p) {
   return drafts.get(p.id);
 }
 
+function notifyFailure(prefix, err) {
+  const message = (err && err.message) || String(err ?? '');
+  console.error(prefix, err);
+  showStatus(`${prefix}：${message}`);
+}
+
 function syncDraftState() {
-  window.vault.setDraftsDirty(drafts.size > 0).catch(console.error);
+  window.vault.setDraftsDirty(drafts.size > 0).catch((e) => notifyFailure('草稿状态同步失败', e));
   clearTimeout(draftSaveTimer);
   draftSaveTimer = setTimeout(() => {
-    window.vault.saveDrafts(Object.fromEntries(drafts)).catch(console.error);
+    window.vault.saveDrafts(Object.fromEntries(drafts)).catch((e) => notifyFailure('草稿保存失败', e));
   }, 500);
 }
 
@@ -607,9 +613,11 @@ function bindEvents() {
 }
 
 async function init() {
-  window.addEventListener('error', (e) => console.error('[renderer error]', e.message, e.filename, e.lineno));
-  window.addEventListener('unhandledrejection', (e) => console.error('[unhandled rejection]', e.reason));
+  window.addEventListener('error', (e) => notifyFailure('运行错误', e.error || e.message));
+  window.addEventListener('unhandledrejection', (e) => notifyFailure('操作失败', e.reason));
   data = await loadData();
+  const notice = await window.vault.getNotice();
+  if (notice) showStatus(notice);
   const savedDrafts = await window.vault.loadDrafts();
   Object.entries(savedDrafts || {}).forEach(([id, d]) => drafts.set(id, d));
   if (drafts.size) window.vault.setDraftsDirty(true).catch(console.error);

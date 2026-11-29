@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('vault', {
   setDraftsDirty: (dirty) => ipcRenderer.invoke('draft:dirty', dirty),
   copyText: (text) => ipcRenderer.invoke('clipboard:write', text),
   loadData: () => ipcRenderer.invoke('data:load'),
+  getNotice: () => ipcRenderer.invoke('data:notice'),
   saveData: (data) => ipcRenderer.invoke('data:save', data),
   exportData: (data) => ipcRenderer.invoke('data:export', data),
   importData: () => ipcRenderer.invoke('data:import'),

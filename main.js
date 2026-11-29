@@ -97,7 +97,8 @@ function readData() {
   } catch (err) {
     const backup = `${file}.corrupt.${Date.now()}`;
     fs.renameSync(file, backup);
-    console.error('数据文件损坏，已备份到', backup, err);
+    lastNotice = `数据文件损坏，已备份为 ${path.basename(backup)}，程序以空数据启动。`;
+    console.error(lastNotice, err);
     return initialData();
   }
 }
@@ -112,8 +113,14 @@ function writeData(data) {
 }
 
 let draftsDirty = false;
+let lastNotice = '';
 
 function registerIpc() {
+  ipcMain.handle('data:notice', () => {
+    const notice = lastNotice;
+    lastNotice = '';
+    return notice;
+  });
   ipcMain.handle('draft:load', () => readDrafts());
   ipcMain.handle('draft:save', (_e, drafts) => { writeDrafts(drafts); return true; });
   ipcMain.handle('draft:dirty', (_e, dirty) => { draftsDirty = !!dirty; return true; });
