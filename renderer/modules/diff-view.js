@@ -75,7 +75,10 @@ export function renderDiffInto(container, rows, inlinePairs) {
     const no = row[which + 'No'] ?? '';
     return `<div class="diff-line ${cls}"><span class="ln">${no}</span><span class="tx">${html || ' '}</span></div>`;
   }).join('');
-  container.innerHTML = `<div class="diff-body"><div class="diff-col">${side('left')}</div><div class="diff-col">${side('right')}</div></div>`;
+  const rail = () => rows.map((row, i) => row.type === 'same' ? '' :
+    `<div class="diff-rail-mark ${row.type}" style="top:${(i / rows.length * 100).toFixed(3)}%"></div>`).join('');
+  const pane = (which) => `<div class="diff-pane"><div class="diff-col">${side(which)}</div><div class="diff-rail">${rail()}</div></div>`;
+  container.innerHTML = `<div class="diff-body">${pane('left')}${pane('right')}</div>`;
 
   const [leftCol, rightCol] = container.querySelectorAll('.diff-col');
   // 忽略由本端程序性设置 scrollTop 触发的回声事件，避免双向无限反馈。

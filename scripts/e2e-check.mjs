@@ -147,6 +147,20 @@ try {
   assert(/\+\d+ \/ -\d+/.test(stats), '差异统计');
   assert(lines > 0, '差异行渲染');
   assert((await page.$$eval('.diff-line.changed', (els) => els.length)) > 0, '修改行红色标记');
+  const markInfo = await page.evaluate(() => {
+    const col = document.querySelector('.diff-col');
+    const diffRows = [...col.querySelectorAll('.diff-line')]
+      .filter((e) => e.classList.contains('changed') || e.classList.contains('orphan')).length;
+    return { marks: document.querySelectorAll('.diff-rail-mark').length, diffRows };
+  });
+  assert(markInfo.marks === markInfo.diffRows * 2 && markInfo.marks > 0, '滚动条标记线数量与差异行一致');
+  await page.click('#btn-next-diff');
+  const firstCounter = await page.$eval('#diff-counter', (e) => e.textContent);
+  assert(firstCounter.startsWith('1 /'), '下一处定位到第一处');
+  assert((await page.$$eval('.focus-line', (els) => els.length)) >= 1, '定位行高亮');
+  const totalDiffs = Number(firstCounter.split('/')[1].trim());
+  await page.click('#btn-prev-diff');
+  assert((await page.$eval('#diff-counter', (e) => e.textContent)) === `${totalDiffs} / ${totalDiffs}`, '上一处循环到最后一处');
 
   await page.click('#btn-swap');
   await page.waitForFunction(() =>

@@ -13,6 +13,8 @@ let view = 'editor';
 let leftPick = null;
 let rightPick = null;
 let editorMode = 'text';
+let diffIndices = [];
+let diffCursor = -1;
 const drafts = new Map();
 
 function isUninitialized(p) {
@@ -173,6 +175,27 @@ function buildInlinePair(segs) {
   return { left: build('left'), right: build('right') };
 }
 
+function updateDiffCounter() {
+  $('diff-counter').textContent = diffIndices.length ? `${diffCursor + 1} / ${diffIndices.length}` : '0 / 0';
+}
+
+function jumpToDiff(step) {
+  if (!diffIndices.length) return;
+  diffCursor = (diffCursor + step + diffIndices.length) % diffIndices.length;
+  const rowIndex = diffIndices[diffCursor];
+  const cols = $('diff-container').querySelectorAll('.diff-col');
+  cols.forEach((col) => {
+    const lines = col.querySelectorAll('.diff-line');
+    lines.forEach((line) => line.classList.remove('focus-line'));
+    const target = lines[rowIndex];
+    if (target) {
+      col.scrollTop = Math.max(0, target.offsetTop - col.clientHeight / 2 + target.offsetHeight / 2);
+      target.classList.add('focus-line');
+    }
+  });
+  updateDiffCounter();
+}
+
 async function openDiff(promptId, vA, vB) {
   const p = data.prompts.find((x) => x.id === promptId);
   const a = p.versions.find((v) => v.version === vA)?.content ?? '';
@@ -188,15 +211,23 @@ async function openDiff(promptId, vA, vB) {
   }
   const added = rows.filter((r) => r.type === 'added' || r.type === 'changed').length;
   const removed = rows.filter((r) => r.type === 'removed' || r.type === 'changed').length;
+  diffIndices = rows.flatMap((row, i) => row.type === 'same' ? [] : [i]);
+  diffCursor = -1;
   $('view-diff').innerHTML = `
     <div class="diff-head">
       <h2 style="margin:0">v${vA} ↔ v${vB}</h2>
       <span class="diff-stats">+${added} / -${removed}</span>
+      <button id="btn-prev-diff" title="上一处差异">↑ 上一处</button>
+      <button id="btn-next-diff" title="下一处差异">↓ 下一处</button>
+      <span id="diff-counter" class="diff-stats">0 / 0</span>
       <button id="btn-swap">交换左右</button>
     </div>
     <div id="diff-container" style="flex:1;display:flex;min-height:0"></div>`;
   renderDiffInto($('diff-container'), rows, inlinePairs);
+  $('btn-prev-diff').addEventListener('click', () => jumpToDiff(-1));
+  $('btn-next-diff').addEventListener('click', () => jumpToDiff(1));
   $('btn-swap').addEventListener('click', () => openDiff(promptId, vB, vA));
+  updateDiffCounter();
   setView('diff');
 }
 
