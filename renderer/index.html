@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>PromptVault</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body data-theme="light">
+  <div id="app">
+    <aside id="sidebar">
+      <div class="brand">PromptVault</div>
+      <div class="section-head"><span>主题分类</span><button id="add-category" title="新建主题">+</button></div>
+      <ul id="category-list"></ul>
+      <input id="search" class="search" placeholder="搜索提示词标题…">
+      <div class="section-head"><span>提示词</span><button id="new-prompt" title="新建提示词">+</button></div>
+      <ul id="prompt-list"></ul>
+    </aside>
+    <main id="main">
+      <header id="toolbar">
+        <button id="btn-save" class="primary" disabled>保存</button>
+        <button id="btn-history" disabled>历史版本</button>
+        <button id="btn-back" hidden>返回编辑</button>
+        <button id="btn-settings" class="ghost">设置</button>
+      </header>
+      <section id="view-empty" class="empty-state">
+        <div class="empty-icon">📝</div>
+        <h2>还没有选择提示词</h2>
+        <p>从左侧列表选择一个提示词，或点击下方按钮新建。</p>
+        <button id="empty-new-prompt" class="primary">新建提示词</button>
+      </section>
+      <section id="view-editor" hidden>
+        <input id="prompt-title" class="title-input" placeholder="提示词标题">
+        <select id="prompt-category" class="category-select"></select>
+        <div class="editor-modes">
+          <button id="mode-text" class="mode-btn active" data-mode="text">文本</button>
+          <button id="mode-md" class="mode-btn" data-mode="md">Markdown</button>
+          <button id="mode-split" class="mode-btn" data-mode="split">双列</button>
+        </div>
+        <div id="editor-body" class="editor-body">
+          <textarea id="prompt-content" spellcheck="false" placeholder="在这里输入提示词内容…"></textarea>
+          <div id="markdown-preview" class="markdown-preview" hidden></div>
+        </div>
+        <div id="status-bar" class="status-bar"></div>
+      </section>
+      <section id="view-history" hidden></section>
+      <section id="view-diff" hidden></section>
+      <section id="view-settings" hidden></section>
+    </main>
+  </div>
+
+  <dialog id="save-dialog">
+    <form method="dialog">
+      <h3>保存提示词</h3>
+      <label>变更说明（可选）<input id="save-note" type="text" maxlength="120"></label>
+      <label class="checkbox" id="upgrade-row"><input id="save-upgrade" type="checkbox" checked> 作为新版本升级（版本号 +1）</label>
+      <p class="hint" id="save-hint"></p>
+      <div class="dialog-actions"><button value="cancel">取消</button><button value="ok" class="primary" id="save-confirm">保存</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="category-dialog">
+    <form method="dialog">
+      <h3 id="category-dialog-title">新建主题</h3>
+      <label>主题名称<input id="category-name" type="text" maxlength="40" required></label>
+      <div class="dialog-actions"><button value="cancel">取消</button><button value="ok" class="primary">确定</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="prompt-dialog">
+    <form method="dialog">
+      <h3>新建提示词</h3>
+      <label>标题<input id="new-prompt-title" type="text" maxlength="60" required></label>
+      <div class="dialog-actions"><button value="cancel">取消</button><button value="ok" class="primary">创建</button></div>
+    </form>
+  </dialog>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

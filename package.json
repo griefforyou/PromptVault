@@ -1,0 +1,27 @@
+{
+  "name": "prompt-vault",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.js",
+    "dist": "electron-builder --win --x64"
+  },
+  "dependencies": {
+    "diff": "^8.0.2"
+  },
+  "devDependencies": {
+    "electron": "^45.5.0",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "com.local.promptvault",
+    "productName": "PromptVault",
+    "files": ["main.js", "preload.cjs", "renderer/**/*"],
+    "win": {
+      "target": "nsis"
+    }
+  }
+}

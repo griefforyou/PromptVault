@@ -1,0 +1,491 @@
+import { loadData, saveData, applyTheme } from './modules/store.js';
+import { createPrompt, applySave, makeId } from './modules/version.js';
+import { alignLines, renderDiffInto, escapeHtml } from './modules/diff-view.js';
+import { renderMarkdown } from './modules/markdown.js';
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+let data;
+let selectedCategoryId = 'cat_uncategorized';
+let selectedPromptId = null;
+let view = 'editor';
+let leftPick = null;
+let rightPick = null;
+let editorMode = 'text';
+const drafts = new Map();
+
+function isUninitialized(p) {
+  return p.initialized === false ||
+    (p.initialized === undefined && p.currentVersion === 1 && activeVersion(p).content === '');
+}
+
+function getDraft(p) {
+  return drafts.get(p.id);
+}
+
+function updateDraft(p, field, value) {
+  const d = getDraft(p) || {
+    title: p.title,
+    categoryId: p.categoryId,
+    content: activeVersion(p).content
+  };
+  d[field] = value;
+  drafts.set(p.id, d);
+}
+
+function refreshMarkdownPreview() {
+  const p = currentPrompt();
+  const text = p ? $('prompt-content').value : '';
+  $('markdown-preview').innerHTML = renderMarkdown(text);
+}
+
+function applyEditorMode(mode) {
+  editorMode = mode;
+  document.querySelectorAll('.mode-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.mode === mode);
+  });
+  const body = $('editor-body');
+  body.classList.toggle('split', mode === 'split');
+  $('prompt-content').hidden = mode === 'md';
+  $('markdown-preview').hidden = mode === 'text';
+  if (mode !== 'text') refreshMarkdownPreview();
+}
+
+function currentPrompt() {
+  return data.prompts.find((p) => p.id === selectedPromptId);
+}
+
+function activeVersion(p) {
+  return p.versions[p.versions.length - 1];
+}
+
+async function persist() {
+  await saveData(data);
+}
+
+function renderCategories() {
+  $('category-list').innerHTML = data.categories.map((c) => {
+    const actions = c.id === 'cat_uncategorized' ? '' :
+      `<button class="icon-btn" data-act="edit" title="重命名主题">✎</button>
+       <button class="icon-btn" data-act="delete" title="删除主题">✕</button>`;
+    return `<li data-id="${esc(c.id)}" class="${c.id === selectedCategoryId ? 'active' : ''}">
+       <span>${esc(c.name)}</span>
+       <span class="row-actions"><span class="count">${data.prompts.filter((p) => p.categoryId === c.id).length}</span>${actions}</span>
+     </li>`;
+  }).join('');
+}
+
+function renderPrompts() {
+  const q = $('search').value.trim().toLowerCase();
+  const list = data.prompts.filter((p) => p.categoryId === selectedCategoryId && (!q || p.title.toLowerCase().includes(q)));
+  $('prompt-list').innerHTML = list.length
+    ? list.map((p) => `<li data-id="${esc(p.id)}" class="${p.id === selectedPromptId ? 'active' : ''}">
+        <span>${esc(p.title)}</span><small>v${p.currentVersion}</small></li>`).join('')
+    : '<li class="empty">暂无提示词</li>';
+}
+
+function renderEditor() {
+  const p = currentPrompt();
+  if (!p) return;
+  const d = getDraft(p);
+  $('prompt-title').value = d ? d.title : p.title;
+  $('prompt-content').value = d ? d.content : activeVersion(p).content;
+  const categoryId = d ? d.categoryId : p.categoryId;
+  $('prompt-category').innerHTML = data.categories
+    .map((c) => `<option value="${esc(c.id)}" ${c.id === categoryId ? 'selected' : ''}>${esc(c.name)}</option>`)
+    .join('');
+  $('status-bar').textContent =
+    `v${p.currentVersion} · 更新于 ${new Date(p.updatedAt).toLocaleString('zh-CN')}` +
+    (d ? ' · 未保存的修改' : '');
+  if (editorMode !== 'text') refreshMarkdownPreview();
+}
+
+function updateEditorAvailability() {
+  const hasPrompt = !!currentPrompt();
+  const isEditor = view === 'editor';
+  $('view-editor').hidden = !hasPrompt || !isEditor;
+  $('view-empty').hidden = hasPrompt || !isEditor;
+  $('btn-save').disabled = !hasPrompt;
+  $('btn-history').disabled = !hasPrompt;
+}
+
+function renderAll() {
+  renderCategories();
+  renderPrompts();
+  updateEditorAvailability();
+  if (view === 'editor' && currentPrompt()) renderEditor();
+  $('btn-back').hidden = view === 'editor';
+}
+
+function setView(next) {
+  const prev = view;
+  if (next === 'history' && prev !== 'history') {
+    leftPick = null;
+    rightPick = null;
+  }
+  view = next;
+  $('view-history').hidden = next !== 'history';
+  $('view-diff').hidden = next !== 'diff';
+  $('view-settings').hidden = next !== 'settings';
+  $('btn-save').hidden = next !== 'editor';
+  $('btn-history').hidden = next !== 'editor';
+  $('btn-back').hidden = next === 'editor';
+  updateEditorAvailability();
+  if (next === 'editor' && currentPrompt()) renderEditor();
+  if (next === 'history') renderHistory();
+  if (next === 'settings') renderSettings();
+}
+
+function renderHistory() {
+  const p = currentPrompt();
+  if (!p) {
+    $('view-history').innerHTML = '<p class="empty">请先选择提示词</p>';
+    return;
+  }
+  const rows = p.versions.slice().reverse().map((v) => `
+    <div class="version-row">
+      <span class="vno">v${v.version}</span>
+      <span class="meta">${new Date(v.updatedAt).toLocaleString('zh-CN')} · ${esc(v.note || '无说明')}
+        <div class="preview">${esc(v.content.slice(0, 80))}</div></span>
+      <button data-act="left" data-v="${v.version}">设为左侧</button>
+      <button data-act="right" data-v="${v.version}">设为右侧</button>
+      <button data-act="view" data-v="${v.version}">预览</button>
+    </div>`).join('');
+  $('view-history').innerHTML = `
+    <h2 style="margin:0 0 12px">历史版本 · ${esc(p.title)}</h2>
+    <div id="history-list">${rows}</div>
+    <div id="history-preview" class="settings-block" hidden></div>
+    <div class="diff-head">
+      <span>对比：<b>${leftPick ? 'v' + leftPick : '未选择'}</b> ↔ <b>${rightPick ? 'v' + rightPick : '未选择'}</b></span>
+      <button id="btn-diff" class="primary" ${leftPick && rightPick ? '' : 'disabled'}>对比</button>
+    </div>`;
+}
+
+function buildInlinePair(segs) {
+  const build = (which) => segs.map((s) => {
+    const html = escapeHtml(s.value);
+    if (!s.added && !s.removed) return html;
+    if (which === 'left' && s.removed) return `<mark class="word-del">${html}</mark>`;
+    if (which === 'right' && s.added) return `<mark class="word-add">${html}</mark>`;
+    return '';
+  }).join('');
+  return { left: build('left'), right: build('right') };
+}
+
+async function openDiff(promptId, vA, vB) {
+  const p = data.prompts.find((x) => x.id === promptId);
+  const a = p.versions.find((v) => v.version === vA)?.content ?? '';
+  const b = p.versions.find((v) => v.version === vB)?.content ?? '';
+  const parts = await window.vault.diffLines(a, b);
+  const rows = alignLines(a, b, () => parts);
+  const changedIndices = rows.flatMap((row, i) => row.type === 'changed' ? [i] : []);
+  const inlinePairs = new Array(rows.length).fill(null);
+  if (changedIndices.length) {
+    const pairs = changedIndices.map((i) => [rows[i].left, rows[i].right]);
+    const results = await window.vault.diffWordsBatch(pairs);
+    changedIndices.forEach((rowIndex, i) => { inlinePairs[rowIndex] = buildInlinePair(results[i]); });
+  }
+  const added = rows.filter((r) => r.type === 'added' || r.type === 'changed').length;
+  const removed = rows.filter((r) => r.type === 'removed' || r.type === 'changed').length;
+  $('view-diff').innerHTML = `
+    <div class="diff-head">
+      <h2 style="margin:0">v${vA} ↔ v${vB}</h2>
+      <span class="diff-stats">+${added} / -${removed}</span>
+      <button id="btn-swap">交换左右</button>
+    </div>
+    <div id="diff-container" style="flex:1;display:flex;min-height:0"></div>`;
+  renderDiffInto($('diff-container'), rows, inlinePairs);
+  $('btn-swap').addEventListener('click', () => openDiff(promptId, vB, vA));
+  setView('diff');
+}
+
+async function renderSettings() {
+  const info = await window.vault.getDataInfo();
+  const isDark = data.settings.theme === 'dark';
+  $('view-settings').innerHTML = `
+    <h2 style="margin:0 0 16px">设置</h2>
+    <div class="settings-block">
+      <h3>数据目录</h3>
+      <p class="path">${esc(info.dataDir)}</p>
+      <button id="btn-change-dir">更改目录…</button>
+      <p class="hint">数据文件：${esc(info.dataPath)}（${info.exists ? '已存在' : '尚未创建'}）</p>
+      <p class="hint">目录配置：${esc(info.configPath)}</p>
+      <p class="hint">更改目录时，若目标目录已有 data.json，会先询问是保留目标数据还是用当前数据覆盖。</p>
+    </div>
+    <div class="settings-block">
+      <h3>备份</h3>
+      <button id="btn-export">导出 JSON 备份</button>
+      <button id="btn-import">从备份导入…</button>
+      <p class="hint">导入会覆盖当前全部数据，操作前请确认。</p>
+    </div>
+    <div class="settings-block">
+      <h3>外观</h3>
+      <button id="btn-theme">切换到${isDark ? '浅色' : '深色'}主题</button>
+    </div>`;
+}
+
+function openPromptDialog() {
+  $('new-prompt-title').value = '';
+  $('prompt-dialog').showModal();
+}
+
+function openCategoryDialog(mode) {
+  const dlg = $('category-dialog');
+  $('category-dialog-title').textContent = mode === 'edit' ? '重命名主题' : '新建主题';
+  dlg.dataset.mode = mode;
+  $('category-name').value = mode === 'edit'
+    ? data.categories.find((c) => c.id === selectedCategoryId).name
+    : '';
+  dlg.showModal();
+}
+
+async function deleteCategory(id) {
+  if (id === 'cat_uncategorized') return;
+  if (!confirm('删除该主题？其下的提示词将移入「未分类」。')) return;
+  data.prompts.forEach((p) => {
+    if (p.categoryId === id) {
+      p.categoryId = 'cat_uncategorized';
+      const d = drafts.get(p.id);
+      if (d) d.categoryId = 'cat_uncategorized';
+    }
+  });
+  data.categories = data.categories.filter((c) => c.id !== id);
+  selectedCategoryId = 'cat_uncategorized';
+  selectedPromptId = null;
+  await persist();
+  renderAll();
+}
+
+async function savePromptFlow() {
+  const p = currentPrompt();
+  if (!p) { alert('请先新建一个提示词'); return; }
+  const dlg = $('save-dialog');
+  const firstSave = isUninitialized(p);
+  $('save-note').value = '';
+  $('save-upgrade').checked = !firstSave;
+  $('upgrade-row').hidden = firstSave;
+  $('save-hint').textContent = firstSave
+    ? '首次保存将写入 v1，不产生新版本。'
+    : `当前版本 v${p.currentVersion}，取消勾选将直接覆盖当前版本。`;
+  dlg.showModal();
+  const result = await new Promise((resolve) => {
+    dlg.addEventListener('close', () => resolve(dlg.returnValue), { once: true });
+  });
+  if (result !== 'ok') return;
+  const note = $('save-note').value.trim();
+  const upgrade = !firstSave && $('save-upgrade').checked;
+  if (!upgrade && !firstSave && !confirm('不升级版本将覆盖当前版本内容，确定吗？')) return;
+
+  const updated = applySave(p, {
+    content: $('prompt-content').value,
+    note,
+    upgrade,
+    now: new Date().toISOString()
+  });
+  updated.title = $('prompt-title').value.trim() || '未命名提示词';
+  updated.categoryId = $('prompt-category').value;
+  data.prompts[data.prompts.indexOf(p)] = updated;
+  drafts.delete(p.id);
+  await persist();
+  renderAll();
+}
+
+function bindEnterSubmit(dialogId) {
+  const dlg = $(dialogId);
+  dlg.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || e.target.tagName !== 'INPUT' || e.target.type === 'checkbox') return;
+    const form = dlg.querySelector('form');
+    if (form && !form.reportValidity()) return;
+    e.preventDefault();
+    dlg.returnValue = 'ok';
+    dlg.close();
+  });
+}
+
+function bindEvents() {
+  ['category-dialog', 'prompt-dialog', 'save-dialog'].forEach(bindEnterSubmit);
+
+  $('category-list').addEventListener('click', (e) => {
+    const actionBtn = e.target.closest('button[data-act]');
+    if (actionBtn) {
+      e.stopPropagation();
+      const id = actionBtn.closest('li').dataset.id;
+      if (actionBtn.dataset.act === 'edit') {
+        selectedCategoryId = id;
+        openCategoryDialog('edit');
+      } else if (actionBtn.dataset.act === 'delete') {
+        deleteCategory(id);
+      }
+      return;
+    }
+    const li = e.target.closest('li[data-id]');
+    if (!li) return;
+    selectedCategoryId = li.dataset.id;
+    selectedPromptId = null;
+    setView('editor');
+    renderAll();
+  });
+
+  $('category-list').addEventListener('dblclick', (e) => {
+    const li = e.target.closest('li[data-id]');
+    if (li && li.dataset.id !== 'cat_uncategorized') {
+      selectedCategoryId = li.dataset.id;
+      openCategoryDialog('edit');
+    }
+  });
+
+  $('category-list').addEventListener('contextmenu', (e) => {
+    const li = e.target.closest('li[data-id]');
+    if (!li || li.dataset.id === 'cat_uncategorized') return;
+    e.preventDefault();
+    deleteCategory(li.dataset.id);
+  });
+
+  $('add-category').addEventListener('click', () => openCategoryDialog('new'));
+
+  $('category-dialog').addEventListener('close', async () => {
+    const dlg = $('category-dialog');
+    if (dlg.returnValue !== 'ok') return;
+    const name = $('category-name').value.trim();
+    if (!name) return;
+    if (dlg.dataset.mode === 'edit') {
+      data.categories.find((c) => c.id === selectedCategoryId).name = name;
+    } else {
+      const c = { id: makeId('cat'), name, color: '#4f46e5' };
+      data.categories.push(c);
+      selectedCategoryId = c.id;
+    }
+    await persist();
+    renderAll();
+  });
+
+  $('prompt-list').addEventListener('click', (e) => {
+    const li = e.target.closest('li[data-id]');
+    if (!li) return;
+    selectedPromptId = li.dataset.id;
+    setView('editor');
+    renderAll();
+  });
+
+  $('search').addEventListener('input', renderPrompts);
+
+  $('new-prompt').addEventListener('click', openPromptDialog);
+  $('empty-new-prompt').addEventListener('click', openPromptDialog);
+
+  $('prompt-dialog').addEventListener('close', async () => {
+    const dlg = $('prompt-dialog');
+    if (dlg.returnValue !== 'ok') return;
+    const title = $('new-prompt-title').value.trim();
+    if (!title) return;
+    const p = createPrompt({
+      title,
+      categoryId: selectedCategoryId,
+      content: '',
+      now: new Date().toISOString()
+    });
+    data.prompts.push(p);
+    selectedPromptId = p.id;
+    await persist();
+    setView('editor');
+    renderAll();
+  });
+
+  $('btn-save').addEventListener('click', savePromptFlow);
+  $('btn-history').addEventListener('click', () => setView('history'));
+  $('btn-back').addEventListener('click', () => setView('editor'));
+  $('btn-settings').addEventListener('click', () => setView('settings'));
+
+  $('prompt-title').addEventListener('input', () => {
+    const p = currentPrompt();
+    if (p) updateDraft(p, 'title', $('prompt-title').value);
+  });
+  $('prompt-content').addEventListener('input', () => {
+    const p = currentPrompt();
+    if (p) updateDraft(p, 'content', $('prompt-content').value);
+    if (editorMode !== 'text') refreshMarkdownPreview();
+  });
+
+  document.querySelectorAll('.mode-btn').forEach((btn) => {
+    btn.addEventListener('click', () => applyEditorMode(btn.dataset.mode));
+  });
+  $('prompt-category').addEventListener('change', () => {
+    const p = currentPrompt();
+    if (p) updateDraft(p, 'categoryId', $('prompt-category').value);
+  });
+
+  $('view-history').addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-act]');
+    if (btn) {
+      const v = Number(btn.dataset.v);
+      if (btn.dataset.act === 'left') leftPick = v;
+      if (btn.dataset.act === 'right') rightPick = v;
+      if (btn.dataset.act === 'view') {
+        const p = currentPrompt();
+        const version = p.versions.find((x) => x.version === v);
+        const box = $('history-preview');
+        box.hidden = false;
+        box.innerHTML = `<h3>v${v} 预览</h3><pre style="white-space:pre-wrap">${esc(version.content)}</pre>`;
+      }
+      renderHistory();
+      return;
+    }
+    if (e.target.id === 'btn-diff' && leftPick && rightPick) {
+      openDiff(selectedPromptId, leftPick, rightPick).catch((err) => alert('对比失败：' + err.message));
+    }
+  });
+
+  $('view-settings').addEventListener('click', async (e) => {
+    const id = e.target.id;
+    if (id === 'btn-change-dir') {
+      const result = await window.vault.setDir();
+      if (result) {
+        data = result.data;
+        selectedPromptId = null;
+        drafts.clear();
+        applyTheme(data.settings.theme || 'light');
+        setView('editor');
+        renderAll();
+        renderSettings();
+      }
+    }
+    if (id === 'btn-export') {
+      const ok = await window.vault.exportData(data);
+      alert(ok ? '备份已导出' : '已取消导出');
+    }
+    if (id === 'btn-import') {
+      if (!confirm('导入会覆盖当前全部数据，确定继续吗？')) return;
+      const imported = await window.vault.importData();
+      if (imported) {
+        data = imported;
+        if (!data.categories.some((c) => c.id === selectedCategoryId)) selectedCategoryId = data.categories[0].id;
+        selectedPromptId = null;
+        drafts.clear();
+        applyTheme(data.settings.theme || 'light');
+        setView('editor');
+        renderAll();
+        renderSettings();
+        alert('导入成功');
+      }
+    }
+    if (id === 'btn-theme') {
+      data.settings.theme = data.settings.theme === 'dark' ? 'light' : 'dark';
+      applyTheme(data.settings.theme);
+      await persist();
+      renderSettings();
+    }
+  });
+}
+
+async function init() {
+  window.addEventListener('error', (e) => console.error('[renderer error]', e.message, e.filename, e.lineno));
+  window.addEventListener('unhandledrejection', (e) => console.error('[unhandled rejection]', e.reason));
+  data = await loadData();
+  bindEvents();
+  renderAll();
+}
+
+init().catch((err) => {
+  console.error(err);
+  alert('启动失败：' + err.message);
+});
