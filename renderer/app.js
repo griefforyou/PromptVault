@@ -31,7 +31,7 @@ function getDraft(p) {
 function notifyFailure(prefix, err) {
   const message = (err && err.message) || String(err ?? '');
   console.error(prefix, err);
-  showStatus(`${prefix}：${message}`);
+  showStatus(`${prefix}：${message}`, 8000);
 }
 
 function syncDraftState() {
@@ -53,9 +53,9 @@ function updateDraft(p, field, value) {
   syncDraftState();
 }
 
-function showStatus(message) {
+function showStatus(message, duration = 1800) {
   $('status-bar').textContent = message;
-  setTimeout(() => { if (view === 'editor') renderEditor(); }, 1800);
+  setTimeout(() => { if (view === 'editor') renderEditor(); }, duration);
 }
 
 function refreshMarkdownPreview() {
@@ -617,7 +617,7 @@ async function init() {
   window.addEventListener('unhandledrejection', (e) => notifyFailure('操作失败', e.reason));
   data = await loadData();
   const notice = await window.vault.getNotice();
-  if (notice) showStatus(notice);
+  if (notice) showStatus(notice, 8000);
   const savedDrafts = await window.vault.loadDrafts();
   Object.entries(savedDrafts || {}).forEach(([id, d]) => drafts.set(id, d));
   if (drafts.size) window.vault.setDraftsDirty(true).catch(console.error);
