@@ -1,7 +1,8 @@
 import { loadData, saveData, applyTheme } from './modules/store.js';
-import { createPrompt, applySave, makeId } from './modules/version.js';
+import { createPrompt, applySave, removeVersion, makeId } from './modules/version.js';
 import { alignLines, renderDiffInto, escapeHtml } from './modules/diff-view.js';
 import { renderMarkdown } from './modules/markdown.js';
+import { findVariables, fillVariables } from './modules/variables.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -16,6 +17,7 @@ let editorMode = 'text';
 let diffIndices = [];
 let diffCursor = -1;
 const drafts = new Map();
+let draftSaveTimer = null;
 
 function isUninitialized(p) {
   return p.initialized === false ||
@@ -26,6 +28,14 @@ function getDraft(p) {
   return drafts.get(p.id);
 }
 
+function syncDraftState() {
+  window.vault.setDraftsDirty(drafts.size > 0).catch(console.error);
+  clearTimeout(draftSaveTimer);
+  draftSaveTimer = setTimeout(() => {
+    window.vault.saveDrafts(Object.fromEntries(drafts)).catch(console.error);
+  }, 500);
+}
+
 function updateDraft(p, field, value) {
   const d = getDraft(p) || {
     title: p.title,
@@ -34,6 +44,12 @@ function updateDraft(p, field, value) {
   };
   d[field] = value;
   drafts.set(p.id, d);
+  syncDraftState();
+}
+
+function showStatus(message) {
+  $('status-bar').textContent = message;
+  setTimeout(() => { if (view === 'editor') renderEditor(); }, 1800);
 }
 
 function refreshMarkdownPreview() {
@@ -83,7 +99,9 @@ function renderPrompts() {
   const list = data.prompts.filter((p) => p.categoryId === selectedCategoryId && (!q || p.title.toLowerCase().includes(q)));
   $('prompt-list').innerHTML = list.length
     ? list.map((p) => `<li data-id="${esc(p.id)}" class="${p.id === selectedPromptId ? 'active' : ''}">
-        <span>${esc(p.title)}</span><small>v${p.currentVersion}</small></li>`).join('')
+        <span>${esc(p.title)}</span>
+        <span class="row-actions"><small>v${p.currentVersion}</small>
+          <button class="icon-btn" data-act="delete-prompt" title="删除提示词">✕</button></span></li>`).join('')
     : '<li class="empty">暂无提示词</li>';
 }
 
@@ -109,6 +127,8 @@ function updateEditorAvailability() {
   $('view-editor').hidden = !hasPrompt || !isEditor;
   $('view-empty').hidden = hasPrompt || !isEditor;
   $('btn-save').disabled = !hasPrompt;
+  $('btn-copy').disabled = !hasPrompt;
+  $('btn-vars').disabled = !hasPrompt;
   $('btn-history').disabled = !hasPrompt;
 }
 
@@ -131,6 +151,8 @@ function setView(next) {
   $('view-diff').hidden = next !== 'diff';
   $('view-settings').hidden = next !== 'settings';
   $('btn-save').hidden = next !== 'editor';
+  $('btn-copy').hidden = next !== 'editor';
+  $('btn-vars').hidden = next !== 'editor';
   $('btn-history').hidden = next !== 'editor';
   $('btn-back').hidden = next === 'editor';
   updateEditorAvailability();
@@ -153,6 +175,9 @@ function renderHistory() {
       <button data-act="left" data-v="${v.version}">设为左侧</button>
       <button data-act="right" data-v="${v.version}">设为右侧</button>
       <button data-act="view" data-v="${v.version}">预览</button>
+      <button class="icon-btn" data-act="delete-version" data-v="${v.version}"
+        title="${p.versions.length === 1 ? '至少保留一个版本' : '删除该版本'}"
+        ${p.versions.length === 1 ? 'disabled' : ''}>✕</button>
     </div>`).join('');
   $('view-history').innerHTML = `
     <h2 style="margin:0 0 12px">历史版本 · ${esc(p.title)}</h2>
@@ -318,8 +343,57 @@ async function savePromptFlow() {
   updated.categoryId = $('prompt-category').value;
   data.prompts[data.prompts.indexOf(p)] = updated;
   drafts.delete(p.id);
+  syncDraftState();
   await persist();
   renderAll();
+}
+
+async function deletePrompt(promptId) {
+  if (!confirm('删除这条提示词及其全部历史版本？此操作不可撤销。')) return;
+  data.prompts = data.prompts.filter((p) => p.id !== promptId);
+  drafts.delete(promptId);
+  syncDraftState();
+  if (selectedPromptId === promptId) selectedPromptId = null;
+  await persist();
+  renderAll();
+}
+
+async function deleteVersion(promptId, version) {
+  const p = data.prompts.find((x) => x.id === promptId);
+  if (!p || p.versions.length <= 1) return;
+  if (!confirm(`删除 v${version}？后续版本将重新编号。`)) return;
+  data.prompts[data.prompts.indexOf(p)] = removeVersion(p, version);
+  leftPick = null;
+  rightPick = null;
+  await persist();
+  renderHistory();
+}
+
+async function copyText(text, message) {
+  await window.vault.copyText(text);
+  showStatus(message);
+}
+
+function openVariablesDialog() {
+  const p = currentPrompt();
+  if (!p) return;
+  const names = findVariables($('prompt-content').value);
+  if (!names.length) { showStatus('未检测到 {{变量}}，可直接点「复制」复制原文'); return; }
+  $('variable-fields').innerHTML = names.map((name) =>
+    `<label>${esc(name)}<input type="text" data-name="${esc(name)}" maxlength="200"></label>`).join('');
+  $('variables-hint').textContent = `检测到 ${names.length} 个变量，留空则保留占位符。`;
+  $('variables-dialog').showModal();
+}
+
+async function copyWithVariables() {
+  const p = currentPrompt();
+  if (!p) return;
+  const values = {};
+  document.querySelectorAll('#variable-fields input[data-name]').forEach((input) => {
+    values[input.dataset.name] = input.value;
+  });
+  const text = fillVariables($('prompt-content').value, values);
+  await copyText(text, '已复制填充后的提示词');
 }
 
 function bindEnterSubmit(dialogId) {
@@ -335,7 +409,7 @@ function bindEnterSubmit(dialogId) {
 }
 
 function bindEvents() {
-  ['category-dialog', 'prompt-dialog', 'save-dialog'].forEach(bindEnterSubmit);
+  ['category-dialog', 'prompt-dialog', 'save-dialog', 'variables-dialog'].forEach(bindEnterSubmit);
 
   $('category-list').addEventListener('click', (e) => {
     const actionBtn = e.target.closest('button[data-act]');
@@ -392,6 +466,12 @@ function bindEvents() {
   });
 
   $('prompt-list').addEventListener('click', (e) => {
+    const removeBtn = e.target.closest('button[data-act="delete-prompt"]');
+    if (removeBtn) {
+      e.stopPropagation();
+      deletePrompt(removeBtn.closest('li').dataset.id);
+      return;
+    }
     const li = e.target.closest('li[data-id]');
     if (!li) return;
     selectedPromptId = li.dataset.id;
@@ -423,6 +503,14 @@ function bindEvents() {
   });
 
   $('btn-save').addEventListener('click', savePromptFlow);
+  $('btn-copy').addEventListener('click', () => {
+    const p = currentPrompt();
+    if (p) copyText($('prompt-content').value, '已复制原文到剪贴板');
+  });
+  $('btn-vars').addEventListener('click', openVariablesDialog);
+  $('variables-dialog').addEventListener('close', () => {
+    if ($('variables-dialog').returnValue === 'ok') copyWithVariables();
+  });
   $('btn-history').addEventListener('click', () => setView('history'));
   $('btn-back').addEventListener('click', () => setView('editor'));
   $('btn-settings').addEventListener('click', () => setView('settings'));
@@ -449,6 +537,10 @@ function bindEvents() {
     const btn = e.target.closest('button[data-act]');
     if (btn) {
       const v = Number(btn.dataset.v);
+      if (btn.dataset.act === 'delete-version') {
+        deleteVersion(selectedPromptId, v);
+        return;
+      }
       if (btn.dataset.act === 'left') leftPick = v;
       if (btn.dataset.act === 'right') rightPick = v;
       if (btn.dataset.act === 'view') {
@@ -473,7 +565,10 @@ function bindEvents() {
       if (result) {
         data = result.data;
         selectedPromptId = null;
+        const savedDrafts = await window.vault.loadDrafts();
         drafts.clear();
+        Object.entries(savedDrafts || {}).forEach(([id, d]) => drafts.set(id, d));
+        syncDraftState();
         applyTheme(data.settings.theme || 'light');
         setView('editor');
         renderAll();
@@ -491,7 +586,10 @@ function bindEvents() {
         data = imported;
         if (!data.categories.some((c) => c.id === selectedCategoryId)) selectedCategoryId = data.categories[0].id;
         selectedPromptId = null;
+        const savedDrafts = await window.vault.loadDrafts();
         drafts.clear();
+        Object.entries(savedDrafts || {}).forEach(([id, d]) => drafts.set(id, d));
+        syncDraftState();
         applyTheme(data.settings.theme || 'light');
         setView('editor');
         renderAll();
@@ -512,6 +610,9 @@ async function init() {
   window.addEventListener('error', (e) => console.error('[renderer error]', e.message, e.filename, e.lineno));
   window.addEventListener('unhandledrejection', (e) => console.error('[unhandled rejection]', e.reason));
   data = await loadData();
+  const savedDrafts = await window.vault.loadDrafts();
+  Object.entries(savedDrafts || {}).forEach(([id, d]) => drafts.set(id, d));
+  if (drafts.size) window.vault.setDraftsDirty(true).catch(console.error);
   bindEvents();
   renderAll();
 }

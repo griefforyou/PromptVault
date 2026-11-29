@@ -1,6 +1,10 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('vault', {
+  loadDrafts: () => ipcRenderer.invoke('draft:load'),
+  saveDrafts: (drafts) => ipcRenderer.invoke('draft:save', drafts),
+  setDraftsDirty: (dirty) => ipcRenderer.invoke('draft:dirty', dirty),
+  copyText: (text) => ipcRenderer.invoke('clipboard:write', text),
   loadData: () => ipcRenderer.invoke('data:load'),
   saveData: (data) => ipcRenderer.invoke('data:save', data),
   exportData: (data) => ipcRenderer.invoke('data:export', data),

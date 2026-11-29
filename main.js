@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, dialog } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, clipboard } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -47,6 +47,25 @@ function writeConfigDir(dir) {
 }
 
 const dataPath = () => path.join(readConfigDir() || defaultDir(), 'data.json');
+const draftsPath = () => path.join(path.dirname(dataPath()), 'drafts.json');
+
+function readDrafts() {
+  try {
+    const d = JSON.parse(fs.readFileSync(draftsPath(), 'utf8'));
+    return d && typeof d === 'object' && !Array.isArray(d) ? d : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeDrafts(drafts) {
+  if (!drafts || typeof drafts !== 'object' || Array.isArray(drafts)) throw new Error('非法草稿数据');
+  const file = draftsPath();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(drafts, null, 2), 'utf8');
+  fs.renameSync(tmp, file);
+}
 
 function initialData() {
   return {
@@ -92,7 +111,14 @@ function writeData(data) {
   fs.renameSync(tmp, file);
 }
 
+let draftsDirty = false;
+
 function registerIpc() {
+  ipcMain.handle('draft:load', () => readDrafts());
+  ipcMain.handle('draft:save', (_e, drafts) => { writeDrafts(drafts); return true; });
+  ipcMain.handle('draft:dirty', (_e, dirty) => { draftsDirty = !!dirty; return true; });
+  ipcMain.handle('clipboard:write', (_e, text) => { clipboard.writeText(String(text ?? '')); return true; });
+
   ipcMain.handle('data:load', () => readData());
   ipcMain.handle('data:save', (_e, data) => { writeData(data); return true; });
 
@@ -137,7 +163,14 @@ function registerIpc() {
       }
     }
 
+    const oldDrafts = draftsPath();
+    const newDrafts = path.join(dir, 'drafts.json');
     writeConfigDir(dir);
+    if (path.resolve(oldDrafts) !== path.resolve(newDrafts) && fs.existsSync(oldDrafts)) {
+      fs.mkdirSync(dir, { recursive: true });
+      if (fs.existsSync(newDrafts)) fs.copyFileSync(newDrafts, `${newDrafts}.bak.${Date.now()}`);
+      fs.copyFileSync(oldDrafts, newDrafts);
+    }
     const data = readData();
     data.settings.dataDir = dir;
     writeData(data);
@@ -151,7 +184,7 @@ function registerIpc() {
       filters: [{ name: 'JSON', extensions: ['json'] }]
     });
     if (canceled || !filePath) return false;
-    fs.writeFileSync(filePath, JSON.stringify(data, null, 2), 'utf8');
+    fs.writeFileSync(filePath, JSON.stringify({ ...data, drafts: readDrafts() }, null, 2), 'utf8');
     return true;
   });
 
@@ -164,6 +197,10 @@ function registerIpc() {
     if (canceled || !filePaths[0]) return null;
     const data = JSON.parse(fs.readFileSync(filePaths[0], 'utf8'));
     if (!isValidData(data)) throw new Error('备份文件格式不正确');
+    if (data.drafts && typeof data.drafts === 'object' && !Array.isArray(data.drafts)) {
+      writeDrafts(data.drafts);
+      delete data.drafts;
+    }
     writeData(data);
     return data;
   });
@@ -188,6 +225,24 @@ app.whenReady().then(() => {
     }
   });
   win.loadFile(path.join(__dirname, 'renderer/index.html'));
+
+  let closing = false;
+  win.on('close', (e) => {
+    if (closing || !draftsDirty) return;
+    e.preventDefault();
+    const choice = dialog.showMessageBoxSync(win, {
+      type: 'question',
+      buttons: ['继续编辑', '仍然退出'],
+      defaultId: 0,
+      cancelId: 0,
+      title: '有未保存的草稿',
+      message: '有提示词尚未保存为版本。草稿已自动暂存，下次启动会恢复。确定退出吗？'
+    });
+    if (choice === 1) {
+      closing = true;
+      win.destroy();
+    }
+  });
 });
 
 app.on('window-all-closed', () => {

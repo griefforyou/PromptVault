@@ -18,6 +18,8 @@
     <main id="main">
       <header id="toolbar">
         <button id="btn-save" class="primary" disabled>保存</button>
+        <button id="btn-copy" disabled>复制</button>
+        <button id="btn-vars" disabled>变量填充</button>
         <button id="btn-history" disabled>历史版本</button>
         <button id="btn-back" hidden>返回编辑</button>
         <button id="btn-settings" class="ghost">设置</button>
@@ -63,6 +65,15 @@
       <h3 id="category-dialog-title">新建主题</h3>
       <label>主题名称<input id="category-name" type="text" maxlength="40" required></label>
       <div class="dialog-actions"><button value="cancel">取消</button><button value="ok" class="primary">确定</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="variables-dialog">
+    <form method="dialog">
+      <h3>变量填充并复制</h3>
+      <div id="variable-fields"></div>
+      <p class="hint" id="variables-hint"></p>
+      <div class="dialog-actions"><button value="cancel">取消</button><button value="ok" class="primary" id="vars-confirm">填充并复制</button></div>
     </form>
   </dialog>
 

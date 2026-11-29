@@ -14,6 +14,14 @@ export function createPrompt({ title, categoryId, content, now }) {
   };
 }
 
+export function removeVersion(prompt, version) {
+  if (prompt.versions.length <= 1) return prompt;
+  const versions = prompt.versions
+    .filter((v) => v.version !== version)
+    .map((v, i) => ({ ...v, version: i + 1 }));
+  return { ...prompt, versions, currentVersion: versions.length };
+}
+
 export function applySave(prompt, { content, note, upgrade, now }) {
   const versions = prompt.versions.slice();
   const current = { ...versions[versions.length - 1] };
